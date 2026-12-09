@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CALL_CSS, CallOverlay, useVoiceCall } from "@/components/CallUI";
-import { Tick, MsgText, StickerMsg, VoicePlayer, CallEventRow, EmojiGrid, StickerPicker, ImageViewer, MediaComposer, useFileDrop, DropOverlay, splitMedia } from "@/components/ChatBits";
+import { Tick, MsgText, StickerMsg, VoicePlayer, DocMsg, CallEventRow, EmojiGrid, StickerPicker, ImageViewer, MediaComposer, useFileDrop, DropOverlay, splitMedia } from "@/components/ChatBits";
 import { api, fmtTime, fmtDay, fmtAgo, sfx, isSticker, callInfo, avatarFor, subscribePush, downloadContact } from "@/lib/client";
 
 const CSS = `
@@ -163,6 +163,7 @@ html, body { height:100%; overscroll-behavior:none; }
 .wa-ia-btn.mic { color:#e74c3c; }
 .wa-ia-btn.attach { color:#3498db; }
 .wa-ia-btn.video { color:#9b59b6; }
+.wa-ia-btn.doc { color:#16a085; }
 .wa-ia-btn.recording { background:#e74c3c; color:#fff; animation:waPulse 1s infinite; }
 @keyframes waPulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.08)} }
 .wa-rec-bar { position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:#e74c3c; color:#fff; padding:10px 20px; border-radius:24px; font-size:13px; font-weight:600; display:flex; align-items:center; gap:10px; z-index:100; }
@@ -335,6 +336,7 @@ function Console() {
   const taRef = useRef(null);
   const imgRef = useRef(null);
   const vidRef = useRef(null);
+  const docRef = useRef(null);
   const typingTimer = useRef(null);
   const typingSent = useRef(0);
   const toastTimer = useRef(null);
@@ -659,7 +661,7 @@ function Console() {
         continue;
       }
       const sticker = isSticker(m.message);
-      const plain = m.message && !sticker && !m.image && !m.video_file && !m.audio_file;
+      const plain = m.message && !sticker && !m.image && !m.video_file && !m.audio_file && !m.doc_file;
       const replySrc = m.reply_to != null ? msgs.find((x) => x.id === m.reply_to) : null;
       out.push(
         <div key={m.id} className={`wa-msg-row ${side} ${tail ? "tail" : ""}`}>
@@ -682,6 +684,7 @@ function Console() {
             {m.image ? <img className="wa-img" src={m.image} alt="" onClick={(e) => { e.stopPropagation(); setViewer({ src: m.image, caption: m.message }); }} /> : null}
             {m.video_file ? <video className="wa-vid" controls preload="metadata" playsInline src={m.video_file} /> : null}
             {m.audio_file ? <VoicePlayer src={m.audio_file} /> : null}
+            {m.doc_file ? <DocMsg src={m.doc_file} name={m.doc_name} /> : null}
             <div className="wa-meta">
               {m.edited_at ? <span className="wa-edited">edited</span> : null}
               <span suppressHydrationWarning>{fmtTime(m.created_at)}</span>
@@ -858,6 +861,7 @@ function Console() {
                   <button className="wa-ia-btn video" title="Video" onClick={() => vidRef.current?.click()}>
                     <i className="fas fa-video" />
                   </button>
+                  <button className="wa-ia-btn doc" title="Document" onClick={() => docRef.current?.click()}><i className="fas fa-file" /></button>
                 </div>
                 <div className="wa-input-wrap">
                   <textarea
@@ -890,6 +894,7 @@ function Console() {
               )}
               <input ref={imgRef} type="file" accept="image/*" hidden onChange={(e) => { const files = e.target.files; e.target.value = ""; if (files?.length) onMediaFiles(files); }} />
               <input ref={vidRef} type="file" accept="video/*" hidden onChange={(e) => { const files = e.target.files; e.target.value = ""; if (files?.length) onMediaFiles(files); }} />
+              <input ref={docRef} type="file" accept="*/*" hidden onChange={(e) => { if (e.target.files?.length) onMediaFiles(e.target.files); e.target.value = ""; }} />
             </div>
           )}
         </section>
@@ -976,5 +981,6 @@ function prev(m) {
   if (m.image) return "📷 Photo";
   if (m.video_file) return "🎥 Video";
   if (m.audio_file) return "🎤 Voice message";
+  if (m.doc_file) return "📄 Document";
   return m.message || "";
 }
