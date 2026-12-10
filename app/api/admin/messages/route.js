@@ -1,5 +1,4 @@
-import { isAdmin, getAdmin, adminCanAccess, listMessages, patchMessage, emit, userCh, userOnline, getUserById, emitToAdmins } from "@/lib/db";
-import { remote, remoteOn } from "@/lib/remote";
+import { getAdmin, adminCanAccess, listMessages, emit, userCh, userOnline, getUserById, emitToAdmins, markReadIds, setUnreadFlag } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -11,23 +10,12 @@ export async function GET(req) {
   if (!user) return Response.json({ success: false, error: "User not found" }, { status: 404 });
   if (!adminCanAccess(admin, user)) return Response.json({ success: false, error: "Not your user" }, { status: 403 });
 
-  const now = new Date().toISOString();
   const [readIds, messages, online] = await Promise.all([
-    remoteOn
-      ? remote.markRead(userId, "user")
-      : (async () => {
-          const ids = [];
-          for (const m of await listMessages(userId)) {
-            if (m.sender === "user" && !m.read_at) {
-              await patchMessage(userId, m.id, { read_at: now });
-              ids.push(m.id);
-            }
-          }
-          return ids;
-        })(),
+    markReadIds(userId, "user"),
     listMessages(userId),
     userOnline(userId),
   ]);
+  setUnreadFlag(userId, false); // opening the chat clears any mark-unread flag
   if (readIds.length) emit(userCh(userId), "read", { ids: readIds });
   if (readIds.length) emitToAdmins(user, "read", { userId, ids: readIds });
 

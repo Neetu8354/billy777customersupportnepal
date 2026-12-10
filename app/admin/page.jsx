@@ -68,6 +68,12 @@ html, body { height:100%; overscroll-behavior:none; }
   display:flex; align-items:center; justify-content:center; padding:0 5px; }
 .a-blocked { color:#e74c3c; font-size:10px; font-weight:700; }
 .a-empty { padding:40px 20px; text-align:center; color:#999; font-size:13px; }
+.a-chev { display:none; border:0; background:none; color:#8696a0; font-size:11px; cursor:pointer; padding:2px 4px; }
+.a-user:hover .a-chev { display:block; }
+.a-ctx { position:fixed; z-index:2600; background:#fff; border-radius:10px; box-shadow:0 8px 28px rgba(0,0,0,.18); padding:4px; min-width:170px; }
+.a-ctx button { display:flex; align-items:center; gap:10px; width:100%; border:0; background:none; padding:9px 12px; font-size:13.5px; color:#1a1a1a; cursor:pointer; border-radius:7px; text-align:left; font-family:inherit; }
+.a-ctx button:hover { background:#f0f2f5; }
+.a-ctx button i { color:#667781; width:16px; text-align:center; }
 
 .a-main { flex:1; display:flex; flex-direction:column; min-width:0; }
 .a-conv-head { background:#c23a10; color:#fff; padding:8px 12px; display:flex; align-items:center; gap:10px; min-height:56px; }
@@ -319,6 +325,7 @@ function Console() {
   const [q, setQ] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuFor, setMenuFor] = useState(null);
+  const [listMenu, setListMenu] = useState(null); // {x, y, u} — customer-row context menu
   const [viewer, setViewer] = useState(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [stickerOpen, setStickerOpen] = useState(false);
@@ -383,7 +390,7 @@ function Console() {
     const r = await api(`/api/admin/messages?u=${id}`, { cache: "no-store" });
     if (r.data?.success) {
       setMsgsMap((m) => ({ ...m, [id]: r.data.messages }));
-      setUsers((us) => us.map((u) => (u.id === id ? { ...u, unread: 0 } : u)));
+      setUsers((us) => us.map((u) => (u.id === id ? { ...u, unread: 0, flagged: false } : u)));
       setTimeout(() => { const el = mainRef.current; if (el) el.scrollTop = el.scrollHeight; }, 40);
     }
   }, []);
@@ -645,6 +652,13 @@ function Console() {
     return () => clearInterval(t);
   }, [rec]);
 
+  const markUnread = async (u, on) => {
+    setListMenu(null);
+    setUsers((us) => us.map((x) => (x.id === u.id ? { ...x, unread: on ? x.unread : 0, flagged: on } : x)));
+    const r = await api("/api/admin/mark-unread", { method: "POST", body: { userId: u.id, unread: on } });
+    if (!r.data?.success) showToast(r.data?.error || "Failed", "error");
+  };
+
   const toggleBlock = async () => {
     const u = users.find((x) => x.id === sel);
     if (!u) return;
@@ -777,7 +791,15 @@ function Console() {
           <div className="a-list">
             {filtered.length === 0 && <div className="a-empty">No customers yet — they'll appear here after logging in.</div>}
             {filtered.map((u) => (
-              <div key={u.id} className={`a-user ${sel === u.id ? "sel" : ""}`} onClick={() => openUser(u.id)}>
+              <div
+                key={u.id}
+                className={`a-user ${sel === u.id ? "sel" : ""}`}
+                onClick={() => openUser(u.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setListMenu({ x: Math.min(e.clientX, window.innerWidth - 190), y: Math.min(e.clientY, window.innerHeight - 70), u });
+                }}
+              >
                 <div className="a-av">
                   <img src={avatarFor(u.username)} alt="" />
                   {onlineMap[u.id] ? <span className="on" /> : null}
@@ -793,7 +815,18 @@ function Console() {
                 </div>
                 <div className="a-uright">
                   <span className="a-utime">{u.last_message ? fmtAgo(u.last_message.created_at) : ""}</span>
-                  {u.unread ? <span className="a-badge">{u.unread}</span> : null}
+                  {u.unread || u.flagged ? <span className="a-badge">{u.unread || "•"}</span> : null}
+                  <button
+                    className="a-chev"
+                    title="Chat options"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setListMenu({ x: Math.min(r.right - 175, window.innerWidth - 190), y: r.bottom + 4, u });
+                    }}
+                  >
+                    <i className="fas fa-chevron-down" />
+                  </button>
                 </div>
               </div>
             ))}
@@ -942,6 +975,20 @@ function Console() {
         </section>
       </div>
 
+      {listMenu && (
+        <>
+          <div
+            style={{ position: "fixed", inset: 0, zIndex: 2500 }}
+            onClick={() => setListMenu(null)}
+            onContextMenu={(e) => { e.preventDefault(); setListMenu(null); }}
+          />
+          <div className="a-ctx" style={{ left: listMenu.x, top: listMenu.y }}>
+            <button onClick={() => markUnread(listMenu.u, !(listMenu.u.unread || listMenu.u.flagged))}>
+              <i className="fas fa-envelope" /> {listMenu.u.unread || listMenu.u.flagged ? "Mark as read" : "Mark as unread"}
+            </button>
+          </div>
+        </>
+      )}
       {menuFor && (
         <div className="wa-sheet-backdrop" onClick={() => setMenuFor(null)}>
           <div className="wa-sheet" onClick={(e) => e.stopPropagation()}>

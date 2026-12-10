@@ -1,4 +1,4 @@
-import { isAdmin, getAdmin, db, allMessages, onlineUserIds } from "@/lib/db";
+import { isAdmin, getAdmin, db, allMessages, onlineUserIds, unreadFlags } from "@/lib/db";
 import { remote, remoteOn } from "@/lib/remote";
 
 export const dynamic = "force-dynamic";
@@ -7,10 +7,11 @@ export async function GET() {
   const admin = await getAdmin();
   if (!admin) return Response.json({ success: false }, { status: 401 });
 
-  const [usersAll, stats, online] = await Promise.all([
+  const [usersAll, stats, online, flags] = await Promise.all([
     remoteOn ? remote.usersAll() : Promise.resolve(Object.values(db.users)),
     remoteOn ? remote.userStats() : Promise.resolve(null),
     onlineUserIds(),
+    unreadFlags(),
   ]);
   // only pay the full-table cost when the sg_user_stats rpc isn't installed
   const msgs = stats ? null : await allMessages();
@@ -42,6 +43,7 @@ export async function GET() {
         last_seen: u.last_seen,
         created_at: u.created_at,
         unread: st ? st.unread : list.filter((m) => m.sender === "user" && !m.read_at).length,
+        flagged: !!flags[u.id],
         last_message: st ? st.last : list[list.length - 1] || null,
       };
     })
