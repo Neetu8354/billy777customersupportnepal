@@ -1,4 +1,4 @@
-import { getAdmin, adminCanAccess, listMessages, emit, userCh, userOnline, getUserById, emitToAdmins, markReadIds, setUnreadFlag } from "@/lib/db";
+import { getAdmin, adminCanAccess, listMessages, emit, userCh, userOnline, getUserById, emitToAdmins, markReadIds } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,6 @@ export async function GET(req) {
     listMessages(userId),
     userOnline(userId),
   ]);
-  setUnreadFlag(userId, false); // opening the chat clears any mark-unread flag
   if (readIds.length) emit(userCh(userId), "read", { ids: readIds });
   if (readIds.length) emitToAdmins(user, "read", { userId, ids: readIds });
 
