@@ -418,14 +418,21 @@ export default function ChatPage() {
   };
 
   /* ---------- media ---------- */
-  const uploadMedia = (kind, file, caption) => {
+  /* sign first — the browser PUTs bytes straight to storage (dodges host body
+     caps); falls back to multipart when signing isn't available */
+  const uploadMedia = async (kind, file, caption) => {
     if (!file) return;
     setUpload({ label: kind === "audio" ? "Sending voice…" : "Uploading…", pct: 0 });
-    const fd = new FormData();
-    fd.append("kind", kind);
-    fd.append("file", file);
-    fd.append("caption", caption || "");
-    if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+    const sign = await fetch("/api/storage/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, mime: file.type, name: file.name, size: file.size }),
+    }).then((r) => r.json()).catch(() => null);
+    if (sign?.success && sign.signedUrl) sendMediaSigned(sign, kind, file, caption);
+    else sendMediaMultipart(kind, file, caption);
+  };
+
+  const postMedia = (fd) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/messages/send-media");
     xhr.upload.onprogress = (e) => {
@@ -448,6 +455,41 @@ export default function ChatPage() {
     };
     xhr.onerror = () => { setUpload(null); showToast("Upload failed", "error"); };
     xhr.send(fd);
+  };
+
+  const sendMediaMultipart = (kind, file, caption) => {
+    const fd = new FormData();
+    fd.append("kind", kind);
+    fd.append("file", file);
+    fd.append("caption", caption || "");
+    if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+    postMedia(fd);
+  };
+
+  const sendMediaSigned = (sign, kind, file, caption) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", sign.signedUrl);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    if (sign.provider !== "b2") xhr.setRequestHeader("x-upsert", "true"); // supabase-only header
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) setUpload((u) => u && { ...u, pct: Math.round((e.loaded / e.total) * 90) });
+    };
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        setUpload(null);
+        return showToast("Upload failed", "error");
+      }
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("stored_name", sign.name);
+      if (sign.provider) fd.append("provider", sign.provider);
+      fd.append("caption", caption || "");
+      if (kind === "doc") fd.append("doc_name", file.name || "document");
+      if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+      postMedia(fd);
+    };
+    xhr.onerror = () => { setUpload(null); showToast("Upload failed", "error"); };
+    xhr.send(file);
   };
 
   /* dropped/pasted/picked files — first opens the composer, rest queue up so

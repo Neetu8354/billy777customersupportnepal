@@ -529,17 +529,24 @@ function Console() {
 
   const { dragging, dropProps } = useFileDrop(onMediaFiles);
 
-  /* XHR upload so the progress bar can track it; reply_to rides along when set */
-  const uploadMedia = (kind, file, caption) => {
+  /* sign first — the browser PUTs bytes straight to storage (dodges host body
+     caps); falls back to multipart when signing isn't available */
+  const uploadMedia = async (kind, file, caption) => {
     const uid = selRef.current;
     if (!file || !uid) return;
     setUpload({ label: kind === "audio" ? "Sending voice…" : "Uploading…", pct: 0 });
-    const fd = new FormData();
-    fd.append("kind", kind);
-    fd.append("file", file);
-    fd.append("caption", caption || "");
+    const sign = await fetch("/api/storage/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, mime: file.type, name: file.name, size: file.size }),
+    }).then((r) => r.json()).catch(() => null);
+    if (sign?.success && sign.signedUrl) sendMediaSigned(sign, kind, file, caption, uid);
+    else sendMediaMultipart(kind, file, caption, uid);
+  };
+
+  /* XHR POST so the progress bar can track it; reply_to rides along when set */
+  const postMedia = (fd, uid) => {
     fd.append("userId", String(uid));
-    if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/admin/send-media");
     xhr.upload.onprogress = (e) => {
@@ -560,6 +567,41 @@ function Console() {
     };
     xhr.onerror = () => { setUpload(null); showToast("Upload failed", "error"); };
     xhr.send(fd);
+  };
+
+  const sendMediaMultipart = (kind, file, caption, uid) => {
+    const fd = new FormData();
+    fd.append("kind", kind);
+    fd.append("file", file);
+    fd.append("caption", caption || "");
+    if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+    postMedia(fd, uid);
+  };
+
+  const sendMediaSigned = (sign, kind, file, caption, uid) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", sign.signedUrl);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    if (sign.provider !== "b2") xhr.setRequestHeader("x-upsert", "true"); // supabase-only header
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) setUpload((u) => u && { ...u, pct: Math.round((e.loaded / e.total) * 90) });
+    };
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        setUpload(null);
+        return showToast("Upload failed", "error");
+      }
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("stored_name", sign.name);
+      if (sign.provider) fd.append("provider", sign.provider);
+      fd.append("caption", caption || "");
+      if (kind === "doc") fd.append("doc_name", file.name || "document");
+      if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+      postMedia(fd, uid);
+    };
+    xhr.onerror = () => { setUpload(null); showToast("Upload failed", "error"); };
+    xhr.send(file);
   };
 
   const sendSticker = async (kind, value) => {

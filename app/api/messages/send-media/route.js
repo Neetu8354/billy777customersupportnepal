@@ -2,6 +2,8 @@ import path from "path";
 import crypto from "crypto";
 import { getUser, userIsBlocked, addMessage, emit, userCh, ADMIN_CH, userOnline, adminOnline, maybeAutoReply, emitToAdmins, schedule } from "@/lib/db";
 import { storeUpload } from "@/lib/media";
+import { remote, remoteOn } from "@/lib/remote";
+import { b2On, b2PublicUrl } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -27,16 +29,30 @@ export async function POST(req) {
   const file = fd.get("file");
   const kind = String(fd.get("kind") || "image");
   const caption = String(fd.get("caption") || "").trim();
-  if (!file || typeof file.arrayBuffer !== "function") {
-    return Response.json({ success: false, error: "No file" }, { status: 400 });
+  const storedName = String(fd.get("stored_name") || "");
+  const provider = String(fd.get("provider") || "");
+  let url = null;
+  if (storedName) {
+    /* browser already PUT the bytes straight to storage — the URL is always
+       derived server-side, never trust a client-sent URL */
+    if (provider === "b2") {
+      if (b2On && /^[\w-]+\/[\da-f]{24}\.[a-z0-9]{1,10}$/i.test(storedName)) url = b2PublicUrl(storedName);
+    } else if (remoteOn && /^[\da-f]{24}\.[a-z0-9]{1,10}$/i.test(storedName)) {
+      url = await remote.publicUrl(storedName);
+    }
+    if (!url) return Response.json({ success: false, error: "Bad upload ref" }, { status: 400 });
+  } else {
+    if (!file || typeof file.arrayBuffer !== "function") {
+      return Response.json({ success: false, error: "No file" }, { status: 400 });
+    }
+    if (file.size > (LIMITS[kind] || LIMITS.image)) {
+      return Response.json({ success: false, error: "File too large" }, { status: 400 });
+    }
+    const ext = EXT[file.type] || path.extname(file.name || "").toLowerCase() || ".bin";
+    const name = crypto.randomBytes(12).toString("hex") + ext;
+    url = await storeUpload(name, Buffer.from(await file.arrayBuffer()), file.type || "application/octet-stream");
+    if (!url) return Response.json({ success: false, error: "Upload failed" }, { status: 500 });
   }
-  if (file.size > (LIMITS[kind] || LIMITS.image)) {
-    return Response.json({ success: false, error: "File too large" }, { status: 400 });
-  }
-  const ext = EXT[file.type] || path.extname(file.name || "").toLowerCase() || ".bin";
-  const name = crypto.randomBytes(12).toString("hex") + ext;
-  const url = await storeUpload(name, Buffer.from(await file.arrayBuffer()), file.type || "application/octet-stream");
-  if (!url) return Response.json({ success: false, error: "Upload failed" }, { status: 500 });
 
   const [adm, online] = await Promise.all([adminOnline(), userOnline(u.id)]);
   const m = await addMessage(u.id, {
@@ -47,7 +63,7 @@ export async function POST(req) {
     video_file: kind === "video" ? url : null,
     audio_file: kind === "audio" ? url : null,
     doc_file: kind === "doc" ? url : null,
-    doc_name: kind === "doc" ? String(file.name || "document").slice(0, 120) : null,
+    doc_name: kind === "doc" ? String(file?.name || fd.get("doc_name") || "document").slice(0, 120) : null,
     reply_to: fd.get("reply_to") ? JSON.parse(fd.get("reply_to")) : null,
     is_delivered: adm ? 1 : 0,
   });
